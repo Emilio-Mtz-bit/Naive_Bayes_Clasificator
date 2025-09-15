@@ -1,0 +1,89 @@
+---
+title: "Vectorize"
+format: html
+editor: visual
+---
+
+```{r}
+
+
+install.packages("tidytext")
+
+
+```
+
+```{r}
+library(tidyverse)
+library(tidytext)
+library(Matrix)
+
+```
+
+```{r}
+
+
+ghost_stories = read_csv("ghost_stories_massive_dataset.csv")
+
+```
+
+```{r}
+
+ghost_stories
+```
+
+```{r}
+
+story_words = ghost_stories |>
+  select(story_id, category, content) |>
+  unnest_tokens(word, content) |>
+  anti_join(stop_words)
+
+story_words
+```
+
+```{r}
+story_word_counts = story_words |>
+  count(story_id, category, word, sort = TRUE)
+
+
+head(story_word_counts)
+
+
+```
+```{r}
+sparse_matrix = story_word_counts |>
+  cast_sparse(story_id, word, n)
+```
+
+
+```{r}
+print(dim(sparse_matrix))
+print(sparse_matrix)
+```
+
+```{r}
+
+# Creamos un data frame que relaciona cada story_id con su categoría.
+# Nos aseguramos de que no haya duplicados.
+story_metadata = ghost_stories |>
+  select(story_id, category) |>
+  distinct(story_id, .keep_all = TRUE)
+```
+
+```{r}
+story_metadata
+
+
+```
+
+```{r}
+
+matrix_row_order = rownames(sparse_matrix)
+
+
+aligned_metadata = story_metadata[match(matrix_row_order, story_metadata$story_id), ]
+
+
+head(rownames(sparse_matrix))
+head(aligned_metadata$story_id)
+```
