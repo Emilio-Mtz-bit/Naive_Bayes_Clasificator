@@ -1,0 +1,479 @@
+---
+title: "GhostScrapping"
+author: "Andres"
+format: html
+editor: visual
+---
+
+
+```{python}
+import requests
+from bs4 import BeautifulSoup
+import pandas as pd
+import time
+import random
+from urllib.parse import urljoin
+import re
+import json
+
+class GhostStoryScraper:
+    def __init__(self):
+        self.base_url = "https://www.yourghoststories.com"
+        self.session = requests.Session()
+        self.session.headers.update({
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+        })
+
+    def get_story_links(self, target_count=4000):
+        """Extrae enlaces a historias individuales para scraping masivo"""
+        story_links = []
+
+        print(f"Obteniendo enlaces para {target_count} historias...")
+
+        try:
+            response = self.session.get(f"{self.base_url}/real-ghost-stories-archives.php")
+            response.raise_for_status()
+            soup = BeautifulSoup(response.content, 'html.parser')
+
+            links = soup.find_all('a', href=re.compile(r'/real-ghost-story\.php\?story=\d+'))
+            for link in links:
+                story_id = re.search(r'story=(\d+)', link['href']).group(1)
+                story_links.append(int(story_id))
+
+            print(f"Encontrados {len(story_links)} enlaces desde archivos")
+
+            category_pages = [
+                '/ghost-stories-categories.php?category=1&page=',  # Apparitions
+                '/ghost-stories-categories.php?category=2&page=',  # Haunted Places
+                '/ghost-stories-categories.php?category=12&page=', # Photos/Videos/EVP
+                '/ghost-stories-categories.php?category=3&page=',  # Demons
+                '/ghost-stories-categories.php?category=6&page=',  # Shadow People
+            ]
+
+            for base_url in category_pages[:3]:  # Limitar para no sobrecargar
+                for page_num in range(1, 6):  # Primeras 5 páginas de cada categoría
+                    try:
+                        url = f"{self.base_url}{base_url}{page_num}"
+                        response = self.session.get(url)
+                        if response.status_code == 200:
+                            soup = BeautifulSoup(response.content, 'html.parser')
+                            page_links = soup.find_all('a', href=re.compile(r'/real-ghost-story\.php\?story=\d+'))
+                            for link in page_links:
+                                story_id = re.search(r'story=(\d+)', link['href']).group(1)
+                                story_links.append(int(story_id))
+                        time.sleep(1)  # Ser respetuoso con el servidor
+                    except Exception as e:
+                        print(f"Error en página {base_url}{page_num}: {e}")
+                        continue
+
+        except Exception as e:
+            print(f"Error obteniendo enlaces desde archivos: {e}")
+
+        unique_links = list(set(story_links))
+        print(f"Enlaces únicos encontrados: {len(unique_links)}")
+
+        if len(unique_links) < target_count:
+            print(f"Complementando con IDs secuenciales para alcanzar {target_count}...")
+
+            # Generar rango amplio de IDs (el sitio tiene ~20k historias según análisis inicial)
+            # Usar un rango que cubra historias recientes y anteriores
+            additional_needed = target_count - len(unique_links)
+
+            # Rango extendido basado en IDs observados
+            start_id = 25000  # ID relativamente reciente
+            end_id = start_id + additional_needed + 1000  # Margen para IDs no válidos
+
+            sequential_ids = list(range(start_id, end_id))
+
+            # Combinar y mezclar
+            all_ids = unique_links + sequential_ids
+
+            # Mezclar para obtener variedad temporal
+            random.shuffle(all_ids)
+            unique_links = list(set(all_ids))
+
+        # Limitar al número objetivo
+        final_links = unique_links[:target_count]
+        print(f"Total de IDs a scrappear: {len(final_links)}")
+
+        return final_links
+
+    def scrape_story(self, story_id):
+        """Extrae información de una historia individual"""
+        try:
+            url = f"{self.base_url}/real-ghost-story.php?story={story_id}"
+            response = self.session.get(url)
+            response.raise_for_status()
+
+            soup = BeautifulSoup(response.content, 'html.parser')
+
+            # Extraer información usando diferentes selectores posibles
+            story_data = {
+                'story_id': story_id,
+                'title': self.extract_title(soup),
+                'date': self.extract_date(soup),
+                'country': self.extract_country(soup),
+                'category': self.extract_category(soup),
+                'content': self.extract_content(soup),
+                'url': url
+            }
+
+            return story_data
+
+        except Exception as e:
+            print(f"Error scraping historia {story_id}: {e}")
+            return None
+
+    def extract_title(self, soup):
+        """Extrae el título de la historia"""
+        selectors = ['h1', '.story-title', 'title']
+        for selector in selectors:
+            element = soup.select_one(selector)
+            if element and element.text.strip():
+                title = element.text.strip()
+                # Limpiar título si viene del tag title
+                if 'Your Ghost Stories' in title:
+                    title = title.replace('Your Ghost Stories', '').strip(' -')
+                return title
+        return "Sin título"
+
+    def extract_country(self, soup):
+        """Extrae el país de la historia"""
+        # Buscar específicamente el patrón "Country: [país]"
+        text = soup.get_text()
+
+        # Patrón para encontrar "Country: País"
+        country_pattern = r'Country:\s*([A-Za-z\s]+?)(?:\n|State:|$)'
+        match = re.search(country_pattern, text, re.IGNORECASE)
+        if match:
+            country = match.group(1).strip()
+            # Limpiar caracteres especiales y espacios extra
+            country = re.sub(r'[^\w\s]', '', country).strip()
+            return country
+
+        # Fallback: buscar enlaces a países
+        country_links = soup.find_all('a', href=re.compile(r'ghost-stories-countries\.php\?country='))
+        if country_links:
+            # Tomar el texto del enlace del país
+            return country_links[0].text.strip()
+
+        return "Unknown"
+
+    def extract_date(self, soup):
+        """Extrae la fecha de publicación"""
+        selectors = ['.date', '.story-date', '.published-date']
+        for selector in selectors:
+            element = soup.select_one(selector)
+            if element:
+                return element.text.strip()
+
+        # Buscar fechas en formato común
+        text = soup.get_text()
+        date_patterns = [
+            r'\d{4}-\d{2}-\d{2}',
+            r'\d{1,2}/\d{1,2}/\d{4}',
+            r'[A-Za-z]+ \d{1,2}, \d{4}'
+        ]
+        for pattern in date_patterns:
+            match = re.search(pattern, text)
+            if match:
+                return match.group(0)
+
+        return "Sin fecha"
+
+    def extract_category(self, soup):
+        """Extrae la categoría del evento paranormal"""
+        # Primero buscar enlaces específicos a categorías
+        category_links = soup.find_all('a', href=re.compile(r'ghost-stories-categories\.php\?category='))
+        if category_links:
+            # Tomar el texto del primer enlace de categoría encontrado
+            category = category_links[0].text.strip()
+            if category and category not in ['', 'Categories', 'Ghost Stories']:
+                return category
+
+        # Fallback: buscar en el texto el patrón de categoría
+        text = soup.get_text()
+
+        # Buscar patrones como "Category: [nombre]" o líneas que contengan categorías conocidas
+        category_pattern = r'(?:Category|Type):\s*([A-Za-z\s/]+?)(?:\n|$)'
+        match = re.search(category_pattern, text, re.IGNORECASE)
+        if match:
+            return match.group(1).strip()
+
+        # Lista de categorías conocidas del sitio para identificar por coincidencia exacta
+        known_categories = [
+            'Apparitions / Voices / Touches',
+            'Haunted Places',
+            'Photographs / Videos / EVP',
+            'Demons / Possessions / Exorcisms',
+            'Shadow People',
+            'Poltergeists / Physical Manifestations',
+            'Psychic / Medium',
+            'Family / Friends Visits',
+            'Animals / Pets / Nature',
+            'Ouija Board / Seances',
+            'Angels / Miracles / Prayers',
+            'Misc'
+        ]
+
+        # Buscar categorías conocidas en el texto
+        text_lower = text.lower()
+        for category in known_categories:
+            if category.lower() in text_lower:
+                return category
+
+        return "Unknown"
+
+    def extract_content(self, soup):
+        """Extrae SOLO el contenido de la historia narrada por el usuario, sin metadata ni navegación"""
+
+        # Obtener todo el texto de la página
+        full_text = soup.get_text()
+        lines = [line.strip() for line in full_text.split('\n') if line.strip()]
+
+        # PASO 1: Identificar exactamente donde empieza la historia del usuario
+        story_start_idx = -1
+
+        # La historia del usuario generalmente empieza después de la metadata oficial
+        # Buscar patrones que indican metadata vs narrativa
+        for i, line in enumerate(lines):
+            # Saltar metadata explícita
+            if any(meta in line for meta in [
+                'Country:', 'State:', 'Category:', 'Date:', 'By ', 'Author:',
+                'User name:', 'Password:', 'Sign up', 'Submit your story',
+                'Forgot your password', 'Our other sites'
+            ]):
+                continue
+
+            # Saltar líneas de navegación/header
+            if any(nav in line.lower() for nav in [
+                'your ghost stories', 'psychic-experiences', 'astralvoyage',
+                'spiritual-experiences', 'eclectic-store', 'home', 'contact'
+            ]):
+                continue
+
+            # Saltar líneas muy cortas (probablemente fragmentos de navegación)
+            if len(line) < 20:
+                continue
+
+            # Saltar títulos que ya capturamos en otra columna
+            # (asumimos que el título ya fue extraído)
+            if line.endswith('- Your Ghost Stories') or 'Your Ghost Stories' in line:
+                continue
+
+            # INDICADORES DE INICIO DE NARRATIVA PERSONAL:
+            # Buscar líneas que claramente empiezan una historia personal
+            story_starters = [
+                'this event happened', 'this happened', 'it happened',
+                'i have', 'i was', 'i remember', 'i want to', 'i need to',
+                'let me', 'my story', 'my experience', 'it\'s been',
+                'back in', 'when i was', 'a few years ago', 'last week',
+                'yesterday', 'recently', 'i\'ve always', 'growing up'
+            ]
+
+            line_lower = line.lower()
+            if any(starter in line_lower for starter in story_starters):
+                story_start_idx = i
+                break
+
+            # También buscar párrafos sustanciales que contengan narrativa en primera persona
+            if (len(line) > 40 and
+                any(pronoun in line_lower for pronoun in [' i ', ' my ', ' me ']) and
+                any(verb in line_lower for verb in ['was', 'were', 'had', 'went', 'saw', 'heard'])):
+                story_start_idx = i
+                break
+
+        # Identificar donde termina la historia del usuario
+        story_end_idx = len(lines)
+
+        if story_start_idx != -1:
+            for i in range(story_start_idx, len(lines)):
+                line = lines[i].lower()
+
+                # Indicadores claros de fin de historia
+                if any(end_indicator in line for end_indicator in [
+                    'comments about this paranormal experience',
+                    'comments about this', 'comment by',
+                    'to publish a comment', 'login or register',
+                    'other ghost stories by', 'similar experiences',
+                    'share on twitter', 'tweet this',
+                    'previous story', 'next story', 'back to the ghost'
+                ]):
+                    story_end_idx = i
+                    break
+
+        # PASO 3: Extraer solo el contenido de la historia
+        if story_start_idx != -1:
+            story_lines = []
+            for i in range(story_start_idx, story_end_idx):
+                line = lines[i].strip()
+
+                # Incluir líneas que son claramente parte de la narrativa
+                if (len(line) > 5 and  # Líneas no vacías
+                    not line.startswith(('http', 'www', '@', '#')) and  # No enlaces
+                    not any(ads in line.lower() for ads in ['advertisement', 'google ads', 'sponsored']) and
+                    # Evitar líneas de metadata residual
+                    not any(meta in line for meta in ['Country:', 'State:', 'Category:', 'Date:', 'By '])):
+                    story_lines.append(line)
+
+            if story_lines:
+                # Unir las líneas y limpiar
+                story_content = ' '.join(story_lines)
+                return self.clean_text(story_content)
+
+        # FALLBACK: Si no encontramos el patrón anterior, usar párrafos directamente
+        # pero con filtrado muy estricto
+        paragraphs = soup.find_all('p')
+        story_paragraphs = []
+
+        found_narrative = False
+        for p in paragraphs:
+            text = p.get_text().strip()
+
+            # Solo párrafos que claramente son narrativa personal
+            if (len(text) > 30 and
+                not any(meta in text for meta in [
+                    'Country:', 'State:', 'Category:', 'Date:', 'By ',
+                    'User name:', 'Password:', 'Submit your story'
+                ]) and
+                not any(nav in text.lower() for nav in [
+                    'comment', 'login', 'register', 'share', 'tweet', 'sign up'
+                ])):
+
+                # Verificar si contiene narrativa en primera persona
+                text_lower = text.lower()
+                if (any(pronoun in text_lower for pronoun in [' i ', ' my ', ' me ', ' we ']) and
+                    (any(starter in text_lower for starter in ['this happened', 'i was', 'i had', 'i went']) or
+                     found_narrative)):  # Una vez que encontramos narrativa, continuar
+                    story_paragraphs.append(text)
+                    found_narrative = True
+
+        if story_paragraphs:
+            return self.clean_text(' '.join(story_paragraphs))
+
+        return "Story content not found"
+
+    def clean_text(self, text):
+        """Limpia y normaliza el texto"""
+        # Remover espacios extra y caracteres especiales
+        text = re.sub(r'\s+', ' ', text)
+        text = text.strip()
+        return text
+
+    def scrape_stories_massive(self, target_stories=4000):
+        """Scraping masivo optimizado para 4,000+ historias con distribución balanceada"""
+        print(f"=== INICIANDO SCRAPING MASIVO DE {target_stories} HISTORIAS ===")
+
+        # Obtener enlaces a historias
+        story_links = self.get_story_links(target_stories)
+
+        stories_data = []
+        category_counts = {}
+        failed_scrapes = 0
+        max_per_category = target_stories // 12 + 50  # ~333 + margen por categoría
+
+        print(f"Objetivo: ~333 historias por categoría (máximo {max_per_category})")
+        print(f"Iniciando scraping de {len(story_links)} IDs...")
+
+        start_time = time.time()
+
+        for i, story_id in enumerate(story_links):
+            # Progreso cada 100 historias
+            if (i + 1) % 100 == 0:
+                elapsed = time.time() - start_time
+                rate = i / elapsed * 60  # historias por minuto
+                remaining = len(story_links) - i
+                eta_minutes = remaining / (rate + 0.001)
+
+                print(f"\n--- PROGRESO: {i+1}/{len(story_links)} ---")
+                print(f"Exitosas: {len(stories_data)} | Fallidas: {failed_scrapes}")
+                print(f"Velocidad: {rate:.1f} historias/min | ETA: {eta_minutes:.0f}m")
+                print("Distribución actual:")
+                for cat, count in sorted(category_counts.items()):
+                    print(f"  {cat}: {count}")
+
+            print(f"Scraping {i+1}/{len(story_links)}: ID {story_id}")
+
+            story_data = self.scrape_story(story_id)
+
+            if story_data:
+                category = story_data['category']
+
+                # Controlar distribución - evitar saturación de una categoría
+                if category_counts.get(category, 0) >= max_per_category:
+                    print(f"  Categoría '{category}' saturada ({category_counts[category]}), saltando...")
+                    continue
+
+                stories_data.append(story_data)
+                category_counts[category] = category_counts.get(category, 0) + 1
+
+                print(f"  ✓ Agregada: {category} (total: {category_counts[category]})")
+
+                # Parar si alcanzamos el objetivo
+                if len(stories_data) >= target_stories:
+                    print(f"\n¡META ALCANZADA! {len(stories_data)} historias extraídas")
+                    break
+            else:
+                failed_scrapes += 1
+                print(f"  ✗ Falló scraping de ID {story_id}")
+
+            # Delay adaptativo - más lento si hay muchas fallas
+            base_delay = 2 if failed_scrapes > 50 else 1.5
+            time.sleep(random.uniform(base_delay, base_delay + 1))
+
+            # Guardar progreso cada 500 historias
+            if len(stories_data) > 0 and len(stories_data) % 500 == 0:
+                temp_df = pd.DataFrame(stories_data)
+                temp_df.to_csv(f'ghost_stories_progress_{len(stories_data)}.csv', index=False)
+                print(f"  💾 Progreso guardado: {len(stories_data)} historias")
+
+        # Resumen final
+        total_time = time.time() - start_time
+        print(f"\n=== SCRAPING COMPLETADO ===")
+        print(f"Tiempo total: {total_time/60:.1f} minutos")
+        print(f"Historias exitosas: {len(stories_data)}")
+        print(f"Historias fallidas: {failed_scrapes}")
+        print(f"Tasa de éxito: {len(stories_data)/(len(stories_data) + failed_scrapes)*100:.1f}%")
+
+        # Convertir a DataFrame y análisis
+        df = pd.DataFrame(stories_data)
+
+        # Guardar dataset final
+        df.to_csv('ghost_stories_massive_dataset.csv', index=False)
+
+        print(f"\n=== DISTRIBUCIÓN FINAL POR CATEGORÍAS ===")
+        category_distribution = df['category'].value_counts()
+        print(category_distribution)
+
+        print(f"\nPaíses más representados:")
+        print(df['country'].value_counts().head())
+
+        print(f"\n=== ESTADÍSTICAS DEL DATASET ===")
+        print(f"Dataset guardado como: 'ghost_stories_massive_dataset.csv'")
+        print(f"Total historias: {len(df)}")
+        print(f"Promedio palabras por historia: {df['content'].str.split().str.len().mean():.0f}")
+        print(f"Historias por país: {df['country'].nunique()} países únicos")
+
+        return df
+
+scraper = GhostStoryScraper()
+
+# Ejecutar scraping 
+massive_df = scraper.scrape_stories_massive(target_stories=4000)
+
+
+
+short_content = massive_df[content_lengths < 100]
+if len(short_content) > 0:
+    print(f"\n{len(short_content)} historias con contenido < 100 caracteres (revisar calidad)")
+
+# Estadísticas por categoría
+print(f"\n=== BALANCE FINAL POR CATEGORÍAS ===")
+category_stats = massive_df.groupby('category').agg({
+    'content': ['count', lambda x: x.str.len().mean()]
+}).round(0)
+category_stats.columns = ['Cantidad', 'Promedio_Caracteres']
+print(category_stats)
+
+```
+
