@@ -1,0 +1,430 @@
+---
+title: "Naive_Bayes"
+format: html
+editor: source
+---
+
+
+
+
+```{r}
+library(tidyverse)
+library(tidytext)
+library(Matrix)
+
+```
+
+```{r}
+
+
+ghost_stories = read_csv("ghost_stories_massive_dataset.csv")
+
+```
+
+```{r}
+
+ghost_stories
+```
+
+```{r}
+
+story_words = ghost_stories |>
+  select(story_id, category, content) |>
+  unnest_tokens(word, content) |>
+  anti_join(stop_words)
+
+story_words
+```
+
+```{r}
+story_word_counts = story_words |>
+  count(story_id, category, word, sort = TRUE)
+
+
+head(story_word_counts)
+
+
+```
+```{r}
+sparse_matrix = story_word_counts |>
+  cast_sparse(story_id, word, n)
+```
+
+
+```{r}
+print(dim(sparse_matrix))
+print(sparse_matrix)
+```
+
+```{r}
+
+# Creamos un data frame que relaciona cada story_id con su categoría.
+# Nos aseguramos de que no haya duplicados.
+story_cat = ghost_stories |>
+  select(story_id, category) |>
+  mutate(story_id = as.character(story_id)) %>%
+  distinct(story_id, .keep_all = TRUE)
+```
+
+```{r}
+story_cat
+
+```
+
+```{r}
+
+matrix_row_order = rownames(sparse_matrix)
+
+
+aligned_story_cat <- story_cat[match(matrix_row_order, story_cat$story_id), ]
+
+
+head(rownames(sparse_matrix))
+head(aligned_story_cat$story_id)
+
+```
+
+```{r}
+aligned_story_cat <- aligned_story_cat |>
+  mutate(
+    binary_category = case_when(
+      category == "Haunted Places" ~ "Haunted Places",
+      TRUE ~ "Other"
+    )
+  )
+```
+
+```{r}
+library(tidymodels)
+```
+
+```{r}
+set.seed(123)
+split = initial_split(aligned_story_cat, prop = 0.8)
+```
+
+
+```{r}
+train_cat = training(split)
+test_cat = testing(split)
+```
+
+```{r}
+X_train = sparse_matrix[train_cat$story_id, ]
+X_test  = sparse_matrix[test_cat$story_id, ]
+
+
+y_train = train_cat$binary_category
+
+y_test = test_cat$binary_category
+```
+
+
+
+```{r}
+library(e1071)
+library(caret)
+X_train_dense = as.matrix(X_train)
+X_test_dense = as.matrix(X_test)
+```
+
+# Pregunta 1
+
+```{r}
+
+y_train = train_cat$category
+
+y_test = test_cat$category
+
+
+
+nb_model = naiveBayes(x = X_train_dense, y = as.factor(y_train))
+
+y_pred = predict(nb_model, newdata = X_test_dense)
+
+cm = table(Predicted = y_pred, Actual = y_test)
+
+
+
+reporte <- confusionMatrix(cm)
+
+
+cat("--- Reporte de Rendimiento del Clasificador ---\n\n")
+
+
+print("Matriz de Confusión:")
+print(reporte$table)
+
+
+cat("\n--- Métricas Globales ---\n")
+cat("Accuracy:", round(reporte$overall['Accuracy'], 4), "\n\n")
+
+
+cat("--- Métricas por Clase ---\n")
+metricas_por_clase <- as.data.frame(reporte$byClass)
+print(metricas_por_clase[, c("Precision", "Recall", "F1")])
+```
+
+
+```{r}
+library(naivebayes)
+```
+
+
+# Pregunta 2
+
+
+```{r}
+y_train = train_cat$category
+
+y_test = test_cat$category
+
+
+
+nb_model = naive_Bayes(x = X_train_dense, y = as.factor(y_train))
+
+y_pred = predict(nb_model, newdata = X_test_dense)
+
+cm = table(Predicted = y_pred, Actual = y_test)
+
+
+
+reporte <- confusionMatrix(cm)
+
+
+cat("--- Reporte de Rendimiento del Clasificador ---\n\n")
+
+
+print("Matriz de Confusión:")
+print(reporte$table)
+
+
+cat("\n--- Métricas Globales ---\n")
+cat("Accuracy:", round(reporte$overall['Accuracy'], 4), "\n\n")
+
+
+cat("--- Métricas por Clase ---\n")
+metricas_por_clase <- as.data.frame(reporte$byClass)
+print(metricas_por_clase[, c("Precision", "Recall", "F1")])
+```
+# Pregunta 3
+
+
+
+```{r}
+
+
+
+y_train = train_cat$binary_category
+
+y_test = test_cat$binary_category
+
+
+nb_model_2 = naivebayes(x = X_train_dense, y = as.factor(y_train))
+
+
+
+predictions_2 = predict(nb_model_2, newdata = X_test_dense)
+
+
+
+cm = table(Predicted = predictions_2, Actual = y_test)
+
+reporte <- confusionMatrix(cm)
+
+
+cat("--- Reporte de Rendimiento del Clasificador ---\n\n")
+
+
+print("Matriz de Confusión:")
+print(reporte$table)
+
+
+cat("\n--- Métricas Globales ---\n")
+cat("Accuracy:", round(reporte$overall['Accuracy'], 4), "\n\n")
+
+
+cat("--- Métricas por Clase ---\n")
+metricas_por_clase <- as.data.frame(reporte$byClass)
+print(metricas_por_clase[, c("Precision", "Recall", "F1")])
+```
+
+#Pregunta 4
+
+```{r}
+y_train = train_cat$binary_category
+
+y_test = test_cat$binary_category
+
+
+nb_model_2 = naive_bayes(x = X_train_dense, y = as.factor(y_train))
+
+
+
+predictions_2 = predict(nb_model_2, newdata = X_test_dense)
+
+
+
+cm = table(Predicted = predictions_2, Actual = y_test)
+
+reporte <- confusionMatrix(cm)
+
+
+cat("--- Reporte de Rendimiento del Clasificador ---\n\n")
+
+
+print("Matriz de Confusión:")
+print(reporte$table)
+
+
+cat("\n--- Métricas Globales ---\n")
+cat("Accuracy:", round(reporte$overall['Accuracy'], 4), "\n\n")
+
+
+cat("--- Métricas por Clase ---\n")
+metricas_por_clase <- as.data.frame(reporte$byClass)
+print(metricas_por_clase[, c("Precision", "Recall", "F1")])
+```
+
+
+# Pregunta 5
+
+```{r}
+library(naivebayes)
+
+
+nb_model_2 = naive_bayes(x = X_train_dense, y = as.factor(y_train), usepoisson = TRUE)
+
+
+
+predictions_2 = predict(nb_model_2, newdata = X_test_dense)
+
+
+
+cm = table(Predicted = predictions_2, Actual = y_test)
+
+reporte <- confusionMatrix(cm)
+
+
+cat("--- Reporte de Rendimiento del Clasificador ---\n\n")
+
+
+print("Matriz de Confusión:")
+print(reporte$table)
+
+
+cat("\n--- Métricas Globales ---\n")
+cat("Accuracy:", round(reporte$overall['Accuracy'], 4), "\n\n")
+
+
+cat("--- Métricas por Clase ---\n")
+metricas_por_clase <- as.data.frame(reporte$byClass)
+print(metricas_por_clase[, c("Precision", "Recall", "F1")])
+```
+
+# Pregunta 6
+
+```{r}
+library(naivebayes)
+
+
+nb_model_2 = naive_bayes(x = X_train_dense, y = as.factor(y_train), usepoisson = TRUE, laplace = .5)
+
+
+
+predictions_2 = predict(nb_model_2, newdata = X_test_dense)
+
+
+
+cm = table(Predicted = predictions_2, Actual = y_test)
+
+
+
+### Metrics
+
+reporte <- confusionMatrix(cm)
+
+
+cat("--- Reporte de Rendimiento del Clasificador ---\n\n")
+
+
+print("Matriz de Confusión:")
+print(reporte$table)
+
+
+cat("\n--- Métricas Globales ---\n")
+cat("Accuracy:", round(reporte$overall['Accuracy'], 4), "\n\n")
+
+
+cat("--- Métricas por Clase ---\n")
+metricas_por_clase <- as.data.frame(reporte$byClass)
+print(metricas_por_clase[, c("Precision", "Recall", "F1")])
+```
+
+
+#Pregunta 7
+
+```{r}
+
+library(naivebayes)
+
+
+
+laplace_grid = c(0.1, 0.5, 1.0, 1.5, 2.0, 3.0)
+
+
+set.seed(123)
+folds = createFolds(as.factor(y_train), k = 5)
+
+
+cv_results = data.frame()
+
+
+for (laplace_val in laplace_grid) {
+  
+
+  fold_accuracies = c()
+  
+
+  for (fold in folds) {
+    
+
+    train_indices = -fold
+    validation_indices = fold
+    
+    cv_train_x = X_train_dense[train_indices, ]
+    cv_train_y = as.factor(y_train[train_indices])
+    
+    cv_validation_x = X_train_dense[validation_indices, ]
+    cv_validation_y = as.factor(y_train[validation_indices])
+    
+
+    model = naive_bayes(x = cv_train_x, y = cv_train_y, laplace = laplace_val, usepoisson = TRUE)
+    
+
+    predictions = predict(model, newdata = cv_validation_x)
+    accuracy = mean(predictions == cv_validation_y)
+    
+
+    fold_accuracies = c(fold_accuracies, accuracy)
+  }
+  
+
+  mean_accuracy = mean(fold_accuracies)
+  cv_results = rbind(cv_results, data.frame(laplace = laplace_val, accuracy = mean_accuracy))
+  
+  cat("Laplace =", laplace_val, " | Precisión Promedio CV =", round(mean_accuracy, 4), "\n")
+}
+
+
+
+best_laplace = cv_results[which.max(cv_results$accuracy), ]
+
+cat("\n--- Mejor Resultado de la Validación Cruzada ---\n")
+print(best_laplace)
+```
+
+
+
+
+
